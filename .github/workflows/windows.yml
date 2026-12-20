@@ -1,0 +1,94 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-rust
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-libadwaita
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+            mingw-w64-ucrt-x86_64-gdk-pixbuf2
+            mingw-w64-ucrt-x86_64-glib2
+
+      - name: Build and test
+        run: |
+          cargo build --release --locked
+          cargo test --release --locked
+
+      - name: Bundle portable ZIP
+        run: |
+          set -euo pipefail
+          dist=dist/EluMonitor
+          mkdir -p "$dist/share/glib-2.0" "$dist/share/icons" "$dist/share/applications" "$dist/etc"
+          cp target/release/elumonitor.exe "$dist/"
+          cp data/io.github.eluzaridze.EluMonitor.png "$dist/"
+          cp data/io.github.eluzaridze.EluMonitor.desktop "$dist/share/applications/"
+
+          # Follow transitive DLL dependencies; a direct ldd pass misses GTK's dependencies.
+          queue=("$dist/elumonitor.exe")
+          for ((index=0; index<${#queue[@]}; index++)); do
+            while IFS= read -r dll; do
+              target="$dist/$(basename "$dll")"
+              if [[ ! -f "$target" ]]; then
+                cp "$dll" "$target"
+                queue+=("$target")
+              fi
+            done < <(ldd "${queue[index]}" | awk '$3 ~ /^\/ucrt64\// {print $3}' | sort -u)
+          done
+
+          cp -a /ucrt64/share/glib-2.0/schemas "$dist/share/glib-2.0/"
+          cp -a /ucrt64/share/icons/Adwaita "$dist/share/icons/"
+          cp -a /ucrt64/etc/fonts "$dist/etc/"
+          cp -a /ucrt64/share/fontconfig "$dist/share/"
+          if [[ -d /ucrt64/lib/gdk-pixbuf-2.0 ]]; then
+            mkdir -p "$dist/lib"
+            cp -a /ucrt64/lib/gdk-pixbuf-2.0 "$dist/lib/"
+          fi
+
+          cat > "$dist/EluMonitor.bat" <<'BAT'
+          @echo off
+          setlocal
+          set "DIR=%~dp0"
+          set "GSETTINGS_SCHEMA_DIR=%DIR%share\glib-2.0\schemas"
+          set "XDG_DATA_DIRS=%DIR%share"
+          start "" "%DIR%elumonitor.exe"
+          BAT
+
+          cd dist
+          powershell.exe -NoProfile -Command "Compress-Archive -Path EluMonitor -DestinationPath EluMonitor-windows-x86_64.zip -Force"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EluMonitor-windows-x86_64
+          path: dist/EluMonitor-windows-x86_64.zip
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/EluMonitor-windows-x86_64.zip
