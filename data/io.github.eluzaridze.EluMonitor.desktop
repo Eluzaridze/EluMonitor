@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=EluMonitor
+Comment=Monitor system resources and processes
+Exec=elumonitor
+TryExec=elumonitor
+Icon=io.github.eluzaridze.EluMonitor
+Terminal=false
+Type=Application
+Categories=System;Monitor;GTK;
+StartupNotify=true
